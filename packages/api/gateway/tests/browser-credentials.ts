@@ -6,6 +6,7 @@ const browserCookies = new WeakMap<Context, string>()
 export function provideBrowserCredentials(ctx: Context): void {
   const records = new Map<unknown, unknown>()
   ctx.provide('credentials', {
+    readRecord: async (key: unknown) => records.get(key),
     async modifyRecord(
       key: unknown,
       mutate: (current: unknown) => Promise<unknown>,

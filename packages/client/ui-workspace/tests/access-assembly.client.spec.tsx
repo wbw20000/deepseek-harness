@@ -40,6 +40,7 @@ const WORKSPACE = 'w1' as WorkspaceId
  */
 async function bench(access: ClientAccessState, options: { ungroupedSession?: SessionId } = {}) {
   const runtime = await SlotTestRuntime.create()
+  runtime.ctx.provide('connection', { isLoopback: true } as never)
   await Promise.all([...runtime.ctx.registry.get(allowAllAccessPlugin)?.fibers ?? []].map(fiber => fiber.dispose()))
   await runtime.ctx.plugin({
     name: 'access-assembly:snapshot-access',

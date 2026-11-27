@@ -125,6 +125,7 @@ export const zh = {
   'time.months': '{n}个月',
   'time.years': '{n}年',
   'time.ago': '{t}前',
+  'deepLink.unavailable': '无法打开链接指向的会话 {id}',
 } satisfies Record<string, string>
 
 /** The workspace namespace key union. */
@@ -251,6 +252,7 @@ export const en = {
   'time.months': '{n}mo',
   'time.years': '{n}y',
   'time.ago': '{t} ago',
+  'deepLink.unavailable': 'Could not open the linked session: {id}',
 } satisfies Record<WorkspaceKey, string>
 
 /** Japanese copy, checked against the English keys. */
@@ -374,6 +376,7 @@ export const ja = {
   'time.months': '{n}か月',
   'time.years': '{n}年',
   'time.ago': '{t}前',
+  'deepLink.unavailable': 'リンク先のセッション {id} を開けませんでした',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -497,6 +500,7 @@ export const es = {
   'time.months': '{n}mo',
   'time.years': '{n}y',
   'time.ago': 'Hace {t}',
+  'deepLink.unavailable': 'No se pudo abrir la sesión del enlace: {id}',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary, checked against the English keys. */
@@ -620,6 +624,7 @@ export const fr = {
   'time.months': '{n}mo',
   'time.years': '{n}y',
   'time.ago': 'Il y a {t}',
+  'deepLink.unavailable': 'Impossible d’ouvrir la session liée : {id}',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary, checked against the English keys. */
@@ -743,6 +748,7 @@ export const de = {
   'time.months': '{n}mo',
   'time.years': '{n}y',
   'time.ago': 'Vor {t}',
+  'deepLink.unavailable': 'Die verlinkte Sitzung konnte nicht geöffnet werden: {id}',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian dictionary, checked against the English keys. */
@@ -866,6 +872,7 @@ export const ru = {
   'time.months': '{n}mo',
   'time.years': '{n}y',
   'time.ago': '{t} назад',
+  'deepLink.unavailable': 'Не удалось открыть сессию по ссылке: {id}',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -989,4 +996,5 @@ export const pt = {
   'time.months': '{n} mês',
   'time.years': '{n}s',
   'time.ago': '{t} atrás',
+  'deepLink.unavailable': 'Não foi possível abrir a sessão do link: {id}',
 } satisfies Record<keyof typeof en, string>

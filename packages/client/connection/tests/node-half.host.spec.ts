@@ -58,6 +58,13 @@ function fakeRequest(headers: Record<string, string>, url = `${API_PATH}/session
   return request
 }
 
+/** The admitted Peer, avoiding structural comparison of Cordis contexts. */
+function admittedBrowser(connection: HostConnectionHandle, host: string, cookie: string): PeerScope {
+  const admission = connection.admit(fakeRequest({ host, cookie }))
+  if ('rejection' in admission) throw new Error(`browser refused: ${admission.rejection}`)
+  return admission.peer
+}
+
 /** JSON POST carrying a complete client-request envelope. */
 function fakePost(headers: Record<string, string>, url: string, body: unknown): IncomingMessage {
   const request = Readable.from([Buffer.from(JSON.stringify(body))]) as IncomingMessage
@@ -206,7 +213,7 @@ describe('connection node half', () => {
       await fiber.await()
       const connection = ctx.get('connection') as HostConnectionHandle
       const cookie = browserCookie(connection, 'localhost')
-      expect(connection.admit(fakeRequest({ host: 'localhost', cookie }))).toEqual({ peer: connection.browserPeer })
+      expect(connection.isLocalPeer(admittedBrowser(connection, 'localhost', cookie))).toBe(true)
     } finally {
       await fiber.dispose()
     }
@@ -569,7 +576,7 @@ describe('connection node half', () => {
     await fiber.dispose()
   })
 
-  it('admits every trusted, authenticated request as the owner browser Peer and hands each call that Peer', async () => {
+  it('hands each authenticated request its registered owner Peer', async () => {
     const { connection, routes, dispose } = await mounted({ trustedHosts: ['harness.example'] })
     const peers: PeerScope[] = []
     const remove = connection.rpc.intercept(
@@ -583,7 +590,8 @@ describe('connection node half', () => {
     expect(connection.admit(fakeRequest({ host: 'other.example' }))).toEqual({ rejection: 403 })
     expect(connection.admit(fakeRequest({ host: '127.0.0.1:3080' }))).toEqual({ rejection: 401 })
     const cookie = browserCookie(connection, '127.0.0.1:3080')
-    expect(connection.admit(fakeRequest({ host: '127.0.0.1:3080', cookie }))).toEqual({ peer: connection.browserPeer })
+    const browser = admittedBrowser(connection, '127.0.0.1:3080', cookie)
+    expect(connection.isLocalPeer(browser)).toBe(true)
 
     const route = routes.find(candidate => candidate.path === API_PATH)!
     const request: ClientRequest = {
@@ -602,13 +610,44 @@ describe('connection node half', () => {
       body: JSON.stringify(request),
     }), connection.browserPeer)
     expect(direct.status).toBe(200)
-    expect(peers).toEqual([connection.browserPeer, connection.browserPeer])
+    expect(peers).toHaveLength(2)
+    expect(peers[0]).toBe(browser)
+    expect(peers[1]).toBe(connection.browserPeer)
     expect(connection.browserPeer.principal).toEqual({ kind: 'owner' })
 
     // Racing disposals share one completion, and the scope goes with the Connection.
     await Promise.all([connection.browserPeer.dispose(), connection.browserPeer.dispose()])
     await remove()
     await dispose()
+  })
+
+  it('keeps remote browser Peers distinct from local admission across HTTP and sockets', async () => {
+    const { connection, dispose } = await mounted({ trustedHosts: ['phone.example'] })
+    try {
+      const host = 'phone.example:443'
+      const cookie = browserCookie(connection, host)
+      const request = fakeRequest({ host, cookie })
+      const admission = connection.admit(request)
+      expect(admission).toHaveProperty('peer')
+      if ('rejection' in admission) throw new Error('expected authenticated remote browser')
+      expect(admission.peer).not.toBe(connection.browserPeer)
+      expect(admission.peer.principal).toEqual({ kind: 'owner' })
+      expect(connection.isLocalPeer(admission.peer)).toBe(false)
+      expect(connection.isLocalPeer(connection.browserPeer)).toBe(true)
+      expect(connection.isLocalPeer(connection.createPeer({ principal: { kind: 'owner' } }))).toBe(false)
+      expect(connection.admit(request)).toEqual(admission)
+      const socket = connection.admitConnection(request)
+      expect(socket).toMatchObject(admission)
+      if ('rejection' in socket) throw new Error('expected remote browser socket')
+      await socket.release()
+      expect(connection.admit(request)).toEqual(admission)
+      const localCookie = browserCookie(connection, 'localhost')
+      expect(connection.isLocalPeer(admittedBrowser(connection, 'localhost', localCookie))).toBe(true)
+      await dispose()
+      expect(admission.peer.signal.aborted).toBe(true)
+    } finally {
+      await dispose()
+    }
   })
 
   it('applies the configured trust fence and JSON envelope checks to generic channels', async () => {
@@ -707,6 +746,19 @@ describe('operator-scoped connect', () => {
     return admission.peer
   }
 
+  it('retains the admitting authority locality for API Peers', async () => {
+    const host = await mounted({ trustedHosts: ['phone.example'] })
+    try {
+      const local = await connect(host)
+      expect(host.connection.isLocalPeer(admitted(host.connection, local.cookie))).toBe(true)
+      const remote = await connect(host, '', { host: 'phone.example' })
+      const admission = host.connection.admit(fakeRequest({ host: 'phone.example', cookie: remote.cookie }))
+      if ('rejection' in admission) throw new Error('expected authenticated remote API Peer')
+      expect(host.connection.isLocalPeer(admission.peer)).toBe(false)
+      expect(host.connection.admit(fakeRequest({ host: 'localhost', cookie: remote.cookie }))).toEqual({ rejection: 401 })
+    } finally { await host.dispose() }
+  })
+
   it('defaults API callers to none regardless of Accept and honors explicit declarations', async () => {
     const host = await mounted()
     try {
@@ -726,12 +778,12 @@ describe('operator-scoped connect', () => {
     } finally { await host.dispose() }
   })
 
-  it('keeps all browser cookies on the shared operator and creates independent API operators', async () => {
+  it('keeps each browser registration separate from API operators', async () => {
     const host = await mounted()
     try {
       const cookie = browserCookie(host.connection, 'localhost')
-      expect(admitted(host.connection, cookie)).toBe(host.connection.browserPeer)
-      expect(admitted(host.connection, browserCookie(host.connection, 'localhost'))).toBe(host.connection.browserPeer)
+      expect(admitted(host.connection, cookie)).not.toBe(host.connection.browserPeer)
+      expect(admitted(host.connection, browserCookie(host.connection, 'localhost'))).not.toBe(admitted(host.connection, cookie))
       const api = await connect(host, '', { cookie })
       expect(admitted(host.connection, api.cookie)).not.toBe(host.connection.browserPeer)
       const second = await connect(host, '', { cookie: api.cookie })
@@ -878,7 +930,7 @@ describe('operator-scoped connect', () => {
       expect(host.connection.admit(request)).toEqual({ rejection: 401 })
       const restarted = await mounted(undefined, 'http:', host.ctx.credentials)
       try {
-        expect(admitted(restarted.connection, browser.cookie)).toBe(restarted.connection.browserPeer)
+        expect(restarted.connection.isLocalPeer(admitted(restarted.connection, browser.cookie))).toBe(true)
         expect(admitted(restarted.connection, browser.cookie)).not.toBe(browserPeer)
         expect(restarted.connection.admit(fakeRequest({ host: 'localhost', cookie: api.cookie }))).toEqual({ rejection: 401 })
       } finally { await restarted.dispose() }

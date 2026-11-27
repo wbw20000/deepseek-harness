@@ -1,0 +1,22 @@
+services:
+  codex-proxy:
+    extends:
+      file: compose.yaml
+      service: proxy
+    hostname: codex-egress
+    volumes:
+      - ./codex-ipc:/run/egress
+      - ./bridge/codex-squid.conf:/etc/squid/claude-isolated.conf:ro
+  codex:
+    extends:
+      file: bridge.compose.yaml
+      service: remote
+    hostname: codex-remote-worker
+    environment:
+      CODEX_HOME: /home/worker/.codex
+      PATH: /opt/codex/bin:/opt/codex/codex-path:/usr/local/bin:/usr/bin:/bin
+    volumes:
+      - ./codex-home:/home/worker
+      - ./codex-workspace:/workspace
+      - ./codex-ipc:/run/egress:ro
+      - ./codex-dist:/opt/codex:ro

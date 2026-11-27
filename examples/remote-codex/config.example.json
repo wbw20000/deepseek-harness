@@ -1,0 +1,57 @@
+{
+  "filePort": 7677,
+  "devspacePackage": "/ABSOLUTE/devspace-package",
+  "localHome": "/ABSOLUTE/home",
+  "maxFileBytes": 262144,
+  "maxRequestBytes": 1048576,
+  "maxDirectoryEntries": 250,
+  "deniedComponents": [
+    ".git",
+    ".ssh",
+    ".aws",
+    ".azure",
+    ".gcloud",
+    ".config",
+    ".dsh",
+    ".devspace",
+    ".claude",
+    ".codex",
+    ".vscode",
+    ".idea",
+    ".work",
+    "outputs",
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    ".git-credentials",
+    ".gitconfig",
+    ".ds_store",
+    "logs",
+    ".mcp.json",
+    "mcp.json",
+    ".mcp",
+    ".tailscale",
+    "tailscaled.state",
+    ".aider.conf.yml",
+    "node_modules"
+  ],
+  "projects": [],
+  "remote": {
+    "host": "worker-alias",
+    "admin_host": "catalog-alias",
+    "ssh_config": "/ABSOLUTE/private/ssh-config"
+  },
+  "privacy": {
+    "policyPath": "/ABSOLUTE/private/policy.json",
+    "customTermsPath": "/ABSOLUTE/private/terms.json",
+    "saltPath": "/ABSOLUTE/private/hmac.key",
+    "auditPath": "/ABSOLUTE/private/privacy.jsonl",
+    "credentialFiles": [
+      "/ABSOLUTE/private/dsh-credentials.yaml"
+    ],
+    "maxPolicyAgeMs": 300000,
+    "maxTextBytes": 4194304,
+    "refreshSeconds": 60,
+    "cacheEntries": 128
+  }
+}

@@ -2,7 +2,8 @@
  * @deepseek-ai/dsh-host-frontend-static — SPA dist server over the webserver
  * fallback seat: a webserver resource serving the built frontend directory
  * with explicit index entry points. A readable index renders at the dist root
- * and configured index path; missing paths return 404, traversal outside the
+ * and configured index path; Session links redirect to the document root with
+ * a temporary selection fragment. Missing paths return 404, traversal outside the
  * dist root is 403, unknown extensions ship as octet-stream, and non-GET/HEAD
  * is 405. An HTTP index request first passes Connection's browser
  * authentication and renders for the browser Peer; an in-process read renders
@@ -19,6 +20,7 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
+import type { WebResourceTransport } from '@deepseek-ai/dsh-host-webserver'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -95,7 +97,14 @@ async function serveStatic(
   authorizeIndex: () => Response | undefined,
   renderIndex: (html: string) => string,
 ): Promise<Response> {
-  const target = resolve(normalize(join(distRoot, decodeURIComponent(new URL(request.url).pathname))))
+  const url = new URL(request.url)
+  const session = /^\/session\/([A-Za-z0-9._-]{1,128})$/.exec(url.pathname)?.[1]
+  if (session !== undefined) {
+    return new Response(null, { status: 303, headers: {
+      location: `../../${url.search}#dsh-session=${session}`, 'cache-control': 'no-store',
+    } })
+  }
+  const target = resolve(normalize(join(distRoot, decodeURIComponent(url.pathname))))
   // Traversal rejection: the target must be distRoot itself (`/`) or stay under
   // it. `sep`, not '/': resolve() emits backslash paths on Windows, where a '/'
   // suffix would reject every legitimate subpath as traversal.
@@ -136,32 +145,37 @@ export function apply(ctx: Context, config: Config): void {
   // Connection's browser authentication writes the token exchange's 303 or
   // the 401 through a writeHead/end response; capture it as a Fetch response.
   // The answer stays a 401 unless Connection writes another one.
-  const authorizeIndex = (request: Request): Response | undefined => {
+  const authorizeIndex = (
+    request: Request, transport: WebResourceTransport | undefined, renewalHeaders: Headers,
+  ): Response | undefined => {
     let status = 401
     let headers = new Headers()
     let body: string | undefined
-    const admitted = ctx.connection.authorizeIndex(request, {
+    const admitted = ctx.connection.authorizeIndex({
+      method: request.method, url: request.url, headers: request.headers, remoteAddress: transport?.remoteAddress,
+    }, {
       writeHead(nextStatus, nextHeaders) {
         status = nextStatus
         headers = new Headers(nextHeaders)
       },
       end(text) { body = text },
+      setHeader(name, value) { renewalHeaders.set(name, value) },
     })
     return admitted ? undefined : new Response(body, { status, headers })
   }
   ctx.effect(() => ctx.webServer.registerFallback({
-    resource: (request, peer) => serveStatic(
-      request,
-      distRoot,
-      distIndex,
-      // A read with a Peer was admitted by its caller; an HTTP request carries
-      // none and passes Connection's browser authentication instead.
-      () => peer === undefined ? authorizeIndex(request) : undefined,
-      // The browser authentication admits the owner's shared browser Peer. The
-      // base goes in after all index transforms, so it precedes every resource
-      // reference they insert.
-      html => ctx.webServer.renderIndex(html, peer ?? ctx.connection.browserPeer)
-        .replace(/<head(?:\s[^>]*)?>/i, open => `${open}<base href="./">`),
-    ),
+    resource: async (request, peer, transport) => {
+      const renewalHeaders = new Headers()
+      const response = await serveStatic(
+        request,
+        distRoot,
+        distIndex,
+        () => peer === undefined ? authorizeIndex(request, transport, renewalHeaders) : undefined,
+        html => ctx.webServer.renderIndex(html, peer ?? ctx.connection.browserPeer)
+          .replace(/<head(?:\s[^>]*)?>/i, open => `${open}<base href="./">`),
+      )
+      for (const [name, value] of renewalHeaders) response.headers.set(name, value)
+      return response
+    },
   }), 'frontend-static: fallback seat')
 }

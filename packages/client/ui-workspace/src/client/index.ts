@@ -1,3 +1,5 @@
+import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
+import { startSessionDeepLink } from './deep-link.ts'
 import { IconEditOutlineRegular, IconTrashOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular, IconArchiveOutlineRegular, IconBranchOutlineRegular, IconCopyOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { SessionMenu } from './session-actions/SessionMenu.tsx'
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
@@ -101,7 +103,7 @@ const NS = 'workspace'
  * declaration through `slots.inject()` instead of assuming order.
  */
 export const inject = ['contextMenus',
-  'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote.directoryPicker', 'layout', 'shortcuts', 'remoteAccess',
+  'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote.directoryPicker', 'layout', 'shortcuts', 'remoteAccess', 'connection',
 ]
 
 /**
@@ -124,7 +126,12 @@ export function apply(ctx: Context): void {
   const notify = (toast: RowToast): void => { rowToast.set({ ...toast, seq: ++toastSeq }) }
   const uiWorkspace = new UiWorkspaceService(
     ctx, ctx.remote.directoryPicker, workspaces, sessions, viewInstance.actions, notify,
+    () => !(ctx.get('connection') as ConnectionHandle).isLoopback,
   )
+  ctx.effect(() => startSessionDeepLink({
+    sessions, openSession: (id) => { uiWorkspace.openSession(id) },
+    reportMissing: (sessionId) => { notify({ kind: 'deepLinkUnavailable', sessionId }) },
+  }), 'ui-workspace: Session deep links')
   ctx.slots.provideRoot({
     hooks: { workspaces: workspaces.list },
     keyedHooks: {

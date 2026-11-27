@@ -6,6 +6,9 @@ import type { PeerScope, Principal } from '@deepseek-ai/dsh-typert-protocol'
 /** Correlation id minted by a caller and echoed by the Connection response. */
 export type RpcId = Branded<'rpc-id'>
 
+/** Verified persistent browser-login identity; possession grants no authority. */
+export type BrowserSessionId = Branded<'BrowserSessionId'>
+
 /**
  * Brand one validated string as a Connection correlation id.
  * @param id - validated wire identity.
@@ -98,6 +101,8 @@ export type RpcMessage = ClientRequest | ServerResponse
 export interface ConnectionTrustRequest {
   /** Request headers supplied by either the Fetch or node:http representation. */
   readonly headers: Headers | Readonly<Record<string, string | readonly string[] | undefined>>
+  /** Socket address supplied by the carrier for trusted-proxy certificate checks. */
+  readonly remoteAddress?: string | undefined
 }
 
 /** HTTP status returned before dispatch, or undefined when the request may proceed. */
@@ -113,6 +118,8 @@ export interface ConnectionIndexRequest extends ConnectionTrustRequest {
 export interface ConnectionIndexResponse {
   writeHead(status: number, headers?: Readonly<Record<string, string>>): unknown
   end(body?: string): unknown
+  /** Attach a renewed browser cookie before the index is served. */
+  setHeader?(name: string, value: string): void
 }
 
 /** Outcome of admitting one request: the Peer it speaks for, or the status refusing it. */
@@ -124,7 +131,7 @@ export type PeerAdmission =
 export type ConnectionAdmission =
   | {
     readonly peer: PeerScope
-    /** Remove and dispose an API Peer; browser releases leave the shared browser Peer intact. */
+    /** Remove and dispose an API Peer; browser releases leave their registration Peer intact. */
     readonly release: () => Promise<void>
   }
   | { readonly rejection: 401 | 403 | 409 }
@@ -202,13 +209,16 @@ export interface HostConnectionRpc {
   ): () => Promise<void>
 }
 
+/** Listener notified with the session ids one browser-session revocation removed. */
+export type SessionsRevokedListener = (sessionIds: readonly string[]) => void
+
 /** Host `ctx.connection` members consumed by transport-independent adapters. */
 export interface HostConnectionHandle {
   /** Generic RPC channel registry. */
   readonly rpc: HostConnectionRpc
   /** Exact Fetch routes for streaming or browser-native responses. */
   readonly fetch: HostConnectionFetch
-  /** The owner Peer every authenticated browser connection shares. */
+  /** Owner Peer for in-process page carriers; authenticated HTTP sessions receive separate Peers. */
   readonly browserPeer: PeerScope
 
   /**
@@ -216,6 +226,15 @@ export interface HostConnectionHandle {
    * when a validated `trustedHosts` entry names a non-loopback hostname.
    */
   readonly allowsRemoteAuthorities: boolean
+
+  /**
+   * Subscribe to browser-session revocations notified by `sessions.revoke`,
+   * `certificates.revoke`, and `logout` with the session ids they revoked.
+   * @param listener - callback receiving the revoked session ids.
+   * @returns disposer removing this listener.
+   */
+  onSessionsRevoked(listener: SessionsRevokedListener): () => Promise<void>
+
 
   /**
    * Compose exact Fetch routes and the shared-channel RPC interceptor.
@@ -238,6 +257,20 @@ export interface HostConnectionHandle {
    * @returns the credential's Peer, or the rejection status.
    */
   admit(request: ConnectionTrustRequest): PeerAdmission
+
+  /**
+   * Read the persistent browser-login identity after trust and credential checks.
+   * @param request - request headers from the HTTP carrier.
+   * @returns the unrevoked login identity, or undefined for rejected requests and API credentials.
+   */
+  browserSessionId(request: ConnectionTrustRequest): BrowserSessionId | undefined
+
+  /**
+   * Identify a Peer admitted through a loopback authority.
+   * @param peer - Peer supplied by the trusted carrier.
+   * @returns false for remote authorities and independently created Peers.
+   */
+  isLocalPeer(peer: PeerScope): boolean
 
   /**
    * Create an independent in-process Peer, disposed with the Context that read `ctx.connection`.

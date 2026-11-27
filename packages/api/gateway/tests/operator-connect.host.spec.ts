@@ -173,6 +173,89 @@ describe('operator connect through Loader composition', () => {
     expect(call(host, 'inflight').signal.aborted).toBe(false)
   })
 
+  it('binds the certificate serial from the real HTTP socket through frontend index authentication', async () => {
+    const host = await boot({ mtlsClientSerialHeader: 'x-device-serial', mtlsTrustedProxies: ['127.0.0.1'] })
+    const response = await fetch(host.ctx.connection.authenticatedUrl(host.origin), {
+      redirect: 'manual', headers: { 'x-device-serial': '1a2b' },
+    })
+    expect(response.status).toBe(303)
+    const cookie = response.headers.get('set-cookie')!.split(';', 1)[0]!
+    await response.text()
+    for (const [headers, expected] of [
+      [{ cookie }, 401],
+      [{ cookie, 'x-device-serial': 'ffff' }, 401],
+      [{ cookie, 'x-device-serial': '1a2b' }, 200],
+    ] as const) {
+      const index = await fetch(host.origin, { headers })
+      expect(index.status).toBe(expected)
+      await index.text()
+    }
+  })
+
+  it('attaches a renewed cookie to the real frontend response after a day', async () => {
+    const host = await boot()
+    const start = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(start)
+    try {
+      const cookie = await exchange(host, 'html')
+      vi.setSystemTime(start + 25 * 60 * 60 * 1000)
+      const index = await fetch(host.origin, { headers: { cookie, 'sec-fetch-site': 'none' } })
+      expect(index.status).toBe(200)
+      expect(await index.text()).toContain('operator fixture')
+      const renewed = index.headers.get('set-cookie')?.split(';', 1)[0]
+      expect(renewed).toBeDefined()
+      expect(renewed).not.toBe(cookie)
+      await success(host, renewed!, 'fixture/identity', { label: 'renewed' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('revokes one paired browser and its open stream while another browser remains connected', async () => {
+    const host = await boot()
+    const consoleCookie = await exchange(host, 'html')
+    const minted = await fetch(`${host.origin}${Connection.PAIRING_MINT_ROUTE_PATH}`, {
+      method: 'POST', headers: { cookie: consoleCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceLabel: 'revoked-device' }),
+    })
+    expect(minted.status).toBe(200)
+    const pairing = z.object({ authenticatedUrl: z.string() }).parse(await minted.json())
+    const paired = await fetch(pairing.authenticatedUrl, { redirect: 'manual' })
+    expect(paired.status).toBe(303)
+    const cookie = paired.headers.get('set-cookie')!.split(';', 1)[0]!
+    await paired.text()
+    const replay = await fetch(pairing.authenticatedUrl, { redirect: 'manual' })
+    expect(replay.status).toBe(401)
+    await replay.text()
+    const device = await mux(host, cookie)
+    const consoleClient = await mux(host, consoleCookie)
+    open(device, 'device-follow', 'fixture/follow', { label: 'revoked-device' })
+    open(consoleClient, 'console-follow', 'fixture/follow', { label: 'console' })
+    await frame(device, 'device-follow', 'item')
+    await frame(consoleClient, 'console-follow', 'item')
+    const listing = await fetch(`${host.origin}${Connection.SESSIONS_ROUTE_PATH}`, { headers: { cookie: consoleCookie } })
+    const sessions = z.object({
+      sessions: z.array(z.object({ sessionId: z.string(), deviceLabel: z.string() })),
+    }).parse(await listing.json())
+    const session = sessions.sessions.find(session => session.deviceLabel === 'revoked-device')!
+    const revoked = await fetch(`${host.origin}${Connection.SESSIONS_REVOKE_ROUTE_PATH}`, {
+      method: 'POST', headers: { cookie: consoleCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.sessionId }),
+    })
+    expect(revoked.status).toBe(200)
+    expect(await revoked.json()).toEqual({ revoked: true })
+    await vi.waitFor(() => { expect(device.socket.readyState).toBe(WebSocket.CLOSED) })
+    await device.closed
+    expect(call(host, 'revoked-device').peer.signal.aborted).toBe(true)
+    await vi.waitFor(() => { expect(call(host, 'revoked-device').finished).toBe(true) })
+    expect((await rpc(host, cookie, 'fixture/identity', { label: 'refused' })).status).toBe(401)
+    expect(await refusedMux(host, cookie)).toBe(401)
+    expect(consoleClient.socket.readyState).toBe(WebSocket.OPEN)
+    expect(call(host, 'console').signal.aborted).toBe(false)
+    await success(host, consoleCookie, 'fixture/identity', { label: 'still-connected' })
+  })
+
   it('forbids passive subscription and results, enforces stream ownership, and accepts an answering page', async () => {
     const host = await boot()
     const passiveCookie = await exchange(host, 'none')
@@ -180,7 +263,7 @@ describe('operator connect through Loader composition', () => {
     const pageCookie = await exchange(host, 'html')
     const page = await mux(host, pageCookie)
     await success(host, pageCookie, 'fixture/identity', { label: 'browser' })
-    expect(call(host, 'browser').peer === host.ctx.connection.browserPeer).toBe(true)
+    expect(host.ctx.connection.isLocalPeer(call(host, 'browser').peer)).toBe(true)
     const ready = await events(page)
     const otherCookie = await exchange(host, 'answer')
     const other = await mux(host, otherCookie)
@@ -202,7 +285,7 @@ describe('operator connect through Loader composition', () => {
 
 })
 
-async function boot(): Promise<Host> {
+async function boot(connectionConfig?: Connection.ConnectionConfig): Promise<Host> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-operator-connect-'))
   roots.push(root)
   const distIndex = join(root, 'index.html')
@@ -211,7 +294,7 @@ async function boot(): Promise<Host> {
   const rows = [
     { name: '@deepseek-ai/dsh-credentials-local', config: { path: join(root, '.credentials.yaml'), watch: false } },
     { name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port: 0 } },
-    { name: '@deepseek-ai/dsh-client-connection' },
+    { name: '@deepseek-ai/dsh-client-connection', config: connectionConfig },
     { name: '@deepseek-ai/dsh-host-frontend-static', config: { distIndex } },
     { name: '@deepseek-ai/dsh-typert-registry' },
     { name: '@deepseek-ai/dsh-api-remote-access' },

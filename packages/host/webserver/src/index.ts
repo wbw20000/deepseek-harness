@@ -62,7 +62,13 @@ export interface WebRoute {
  * arrives without a Peer and carries the client's headers; an in-process
  * {@link WebServer.readResource} read passes the Peer its caller admitted.
  */
-export type WebResource = (request: Request, peer?: PeerScope) => Promise<Response>
+export type WebResource = (request: Request, peer?: PeerScope, transport?: WebResourceTransport) => Promise<Response>
+
+/** Carrier-observed facts for an HTTP resource request; no forwarded header supplies them. */
+export interface WebResourceTransport {
+  /** Direct remote socket address, absent for in-process reads and carriers without sockets. */
+  readonly remoteAddress?: string | undefined
+}
 
 /** One named route answered by a resource instead of a handler. */
 export interface WebResourceRoute {
@@ -691,7 +697,12 @@ export class WebServer extends Service {
     }
     res.on('close', onClose)
     try {
-      const response = await resource(new Request(target, { method: req.method, headers, signal: abort.signal }))
+      const response = await resource(
+        new Request(target, { method: req.method, headers, signal: abort.signal }),
+        undefined,
+        // oxlint-disable-next-line typescript/no-unnecessary-condition -- Web Worker tunnel requests intentionally carry no socket.
+        { remoteAddress: req.socket?.remoteAddress },
+      )
       await writeResponse(res, response, req.method === 'HEAD', abort.signal)
       if (!abort.signal.aborted) {
         ended = true

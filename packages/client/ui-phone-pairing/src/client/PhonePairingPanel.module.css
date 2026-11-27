@@ -1,0 +1,145 @@
+/* Pairing controls share the Settings typography and semantic color tokens. */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+}
+
+.heading,
+.device {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.text,
+.dates {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.error {
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.field {
+  display: flex;
+  flex: 1 1 160px;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.select {
+  min-width: 0;
+  height: 32px;
+  font: inherit;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  padding: 0 8px;
+}
+
+.select:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color);
+  outline-offset: 2px;
+}
+
+.result {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+  margin-top: 12px;
+}
+
+.qr {
+  width: 220px;
+  max-width: 100%;
+  height: auto;
+  flex-shrink: 0;
+}
+
+.linkGroup {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.link {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 18px;
+  user-select: all;
+}
+
+.sessions {
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
+}
+
+.session {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 0;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.sessionDetails {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dates {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+
+.dates dd { margin: 0; }
+
+.loading {
+  display: flex;
+  justify-content: center;
+  padding: 24px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.spinner { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
+}
+
+@media (pointer: coarse) {
+  .input input,
+  .select { font-size: 16px; }
+  .input,
+  .select,
+  .panel button { min-height: 44px; }
+  .panel button { min-width: 44px; }
+}

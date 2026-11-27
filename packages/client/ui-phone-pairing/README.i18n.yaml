@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/ui-phone-pairing/README.md
+/:
+  en: f47bd5bc83b2d6b7
+  zh: e59124741b1d67e4
+/deepseek-ai-dsh-client-ui-phone-pairing:
+  en: e428c50d04af268d
+  zh: a4eedf8f2d7d4867
+/deepseek-ai-dsh-client-ui-phone-pairing/summary:
+  en: d0631c7a21c2ba25
+  zh: b9a878a240da88a9
+/deepseek-ai-dsh-client-ui-phone-pairing/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 1fa9a72d1ee045cc
+/deepseek-ai-dsh-client-ui-phone-pairing/use-this-package:
+  en: 946731db06aa3557
+  zh: d87e54e3f2f92da2
+/deepseek-ai-dsh-client-ui-phone-pairing/understand-the-implementation:
+  en: 6de22516c52ba4d0
+  zh: df42f954f73d4aa1
+/deepseek-ai-dsh-client-ui-phone-pairing/further-exploration:
+  en: 5047ecb00b775967
+  zh: bbe7ebfb334dda8d
+/deepseek-ai-dsh-client-ui-phone-pairing/model-experience:
+  en: f267288338aabc98
+  zh: 9a235871f3bf2ad2
+/deepseek-ai-dsh-client-ui-phone-pairing/model-experience/kv-cache-effect:
+  en: 0157671876782983
+  zh: ec2c604bad6f0436
+/deepseek-ai-dsh-client-ui-phone-pairing/known-limitations-and-deferred-work:
+  en: fe4b33e273b0cfc0
+  zh: a14b4f8ba20e2a43
+/deepseek-ai-dsh-client-ui-phone-pairing/known-limitations-and-deferred-work/dev-note:
+  en: 474c7ef4eb9008a0
+  zh: 5067be7035759fb7

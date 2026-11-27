@@ -101,6 +101,28 @@ async function request(
 }
 
 describe('real Loader composition', () => {
+  it('redirects a Session link to the app root and retains it across authentication without nesting asset URLs', async () => {
+    const loaded = await loadComposition()
+    const origin = `http://127.0.0.1:${String(loaded.webServer.port)}`
+    const launch = new URL(loaded.connection.authenticatedUrl(origin))
+    launch.pathname = '/session/example-session'
+    const redirect = await fetch(launch, { redirect: 'manual' })
+    expect(redirect.status).toBe(303)
+    const target = new URL(redirect.headers.get('location')!, launch)
+    expect(target.pathname).toBe('/')
+    expect(target.hash).toBe('#dsh-session=example-session')
+    const exchange = await fetch(target, { redirect: 'manual' })
+    expect(exchange.status).toBe(303)
+    expect(exchange.headers.get('location')).toBe('./')
+    expect(exchange.headers.get('set-cookie')).toBeTruthy()
+    const shell = await fetch(origin, { headers: { cookie: exchange.headers.get('set-cookie')!.split(';', 1)[0]! } })
+    expect(shell.status).toBe(200)
+    expect(await shell.text()).toContain('<base href="./">')
+    for (const path of ['/session/', '/session/a/b', `/session/${'x'.repeat(129)}`]) {
+      expect((await request(loaded.webServer.port, path)).status).toBe(404)
+    }
+  })
+
   it('serves explicit index entries and files while preserving HTTP error semantics', { timeout: 60_000 }, async () => {
     const loaded = await loadComposition()
     const unloaded = [...loaded.loader.entries()]

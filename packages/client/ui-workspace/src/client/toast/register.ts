@@ -22,6 +22,12 @@ export function registerToasts(
   ctx.slots.registerFactory({ name: 'workspace.toast.content', scope: 'root' }, WorkspaceToast)
   ctx.slots.inject('workspace.toast', function* () {
     yield ctx.slots.register({
+      name: 'workspace.toast', key: 'deepLinkUnavailable', locale: 'workspace',
+      inject: (): ToastDisplayInjected<'deepLinkUnavailable'> => ({
+        display: (notice, t) => ({ text: t('deepLink.unavailable', { id: notice.sessionId }), tone: 'warning' }),
+      }),
+    }, ToastEntry<PropsRuntime<'workspace.toast', 'deepLinkUnavailable'>>)
+    yield ctx.slots.register({
       name: 'workspace.toast', key: 'sessionIdCopied', locale: 'workspace',
       inject: (): ToastDisplayInjected<'sessionIdCopied'> => ({
         display: (_notice, t) => ({ text: t('toast.sessionIdCopied'), tone: 'success' }),

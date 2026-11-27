@@ -1,0 +1,134 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`PhonePairingPanel > records the initial desktop or remote device view (remote=false) 1`] = `
+<div>
+  <section
+    aria-label="Phone pairing"
+    class="_panel_97bb46"
+  >
+    <h2
+      class="_heading_97bb46"
+    >
+      Phone pairing
+    </h2>
+    <p
+      class="_text_97bb46"
+    >
+      Create a link on this computer and scan it with your phone to sign in. Each link works once and expires unused.
+    </p>
+    <form
+      class="_form_97bb46"
+    >
+      <label
+        class="_field_97bb46"
+      >
+        Device name
+        <span
+          class="_wrap_759a2d _input_97bb46"
+        >
+          <input
+            class="_input_759a2d"
+            placeholder="e.g. My iPhone"
+            value=""
+          />
+        </span>
+      </label>
+      <label
+        class="_field_97bb46"
+      >
+        Valid for
+        <select
+          class="_select_97bb46"
+        >
+          <option
+            value="5"
+          >
+            5 minutes
+          </option>
+          <option
+            value="10"
+          >
+            10 minutes
+          </option>
+        </select>
+      </label>
+      <button
+        class="_button_4d2f85 _primary_4d2f85 _md_4d2f85"
+        disabled=""
+        type="submit"
+      >
+        Create pairing link
+      </button>
+    </form>
+    <div>
+      <div
+        class="_form_97bb46"
+      >
+        <h3
+          class="_heading_97bb46"
+        >
+          Paired devices
+        </h3>
+        <button
+          class="_button_4d2f85 _ghost_4d2f85 _sm_4d2f85"
+          type="button"
+        >
+          Refresh
+        </button>
+      </div>
+      <p
+        class="_text_97bb46"
+      >
+        No paired devices yet.
+      </p>
+    </div>
+  </section>
+</div>
+`;
+
+exports[`PhonePairingPanel > records the initial desktop or remote device view (remote=true) 1`] = `
+<div>
+  <section
+    aria-label="Phone pairing"
+    class="_panel_97bb46"
+  >
+    <h2
+      class="_heading_97bb46"
+    >
+      Phone pairing
+    </h2>
+    <p
+      class="_text_97bb46"
+    >
+      Create a link on this computer and scan it with your phone to sign in. Each link works once and expires unused.
+    </p>
+    <p
+      class="_text_97bb46"
+    >
+      Create pairing links on the computer running DSH. You can manage paired devices here.
+    </p>
+    <div>
+      <div
+        class="_form_97bb46"
+      >
+        <h3
+          class="_heading_97bb46"
+        >
+          Paired devices
+        </h3>
+        <button
+          class="_button_4d2f85 _ghost_4d2f85 _sm_4d2f85"
+          type="button"
+        >
+          Refresh
+        </button>
+      </div>
+      <p
+        class="_text_97bb46"
+      >
+        No paired devices yet.
+      </p>
+    </div>
+  </section>
+</div>
+`;

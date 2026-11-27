@@ -11,10 +11,12 @@ import {
 } from './rpc.ts'
 import { clientRequestSchema } from './rpc-schema.ts'
 import { bridge } from './http-bridge.ts'
-import { isRemoteAuthority, isTrustedApiRequest } from './api-request-trust.ts'
+import { isRemoteAuthority, isTrustedApiRequest, requestHeader } from './api-request-trust.ts'
 import { API_PATH } from './api-path.ts'
+import type { RegisteredSession } from './session-registry.ts'
 import type { BrowserAuth } from './browser-auth.ts'
 import { Peer } from './peer.ts'
+import { isLoopbackHostname } from './loopback-hostname.ts'
 import type {
   PeerAdmission,
   ConnectionAdmission,
@@ -30,7 +32,9 @@ import type {
   ConnectionRequestRejection,
   ConnectionTrustRequest,
   HostConnectionHandle,
+  BrowserSessionId,
   HostConnectionRpc,
+  SessionsRevokedListener,
 } from './rpc.ts'
 
 const INVALID_REQUEST_RPC_ID = RpcId('invalid-request')
@@ -68,9 +72,12 @@ declare module '@deepseek-ai/cordis' {
 
 /** Host Connection service whose channel registrations belong to the caller fiber. */
 export class HostConnectionService extends Service implements HostConnectionHandle {
-  /** The Peer every authenticated browser connection shares. */
+  /** Owner Peer for in-process page carriers; HTTP sessions receive separate Peers. */
   readonly browserPeer: PeerScope
   private readonly peers = new Map<PeerId, PeerRecord>()
+  private readonly browserPeers = new Map<string, { sessionId: string; peer: Peer }>()
+  private readonly revokeListeners = new Set<SessionsRevokedListener>()
+  private readonly localPeers = new WeakSet<PeerScope>()
   private readonly owner: Context
   private disposed = false
   private readonly interceptors = new Map<string, ConnectionRpcInterceptor>()
@@ -92,10 +99,17 @@ export class HostConnectionService extends Service implements HostConnectionHand
     super(ctx, 'connection')
     this.owner = ctx
     this.browserPeer = new Peer(ctx, { principal: { kind: 'owner' } })
+    this.localPeers.add(this.browserPeer)
     ctx.effect(() => async () => {
       this.disposed = true
-      const peers = [this.browserPeer, ...Array.from(this.peers.values(), record => record.peer)]
+      const peers = [
+        this.browserPeer,
+        ...Array.from(this.browserPeers.values(), record => record.peer),
+        ...Array.from(this.peers.values(), record => record.peer),
+      ]
       this.peers.clear()
+      this.browserPeers.clear()
+      this.revokeListeners.clear()
       await Promise.all(peers.map(peer => peer.dispose()))
     }, 'client-connection: Peer scopes')
     this.allowsRemoteAuthorities = trustedHosts.some(isRemoteAuthority)
@@ -125,15 +139,52 @@ export class HostConnectionService extends Service implements HostConnectionHand
     return 'rejection' in admission ? admission.rejection : undefined
   }
 
-  /** Browser requests share an owner Peer; API HTTP does not depend on an attached socket. */
+  /** Browser authorities retain their owner Peer; API HTTP does not require an attached socket. */
   admit(request: ConnectionTrustRequest): PeerAdmission {
     if (!this.isTrusted(request)) return { rejection: 403 }
     if (this.disposed) return { rejection: 401 }
     const secure = this.owner.get('webServer')?.protocol === 'https:'
-    if (this.browserAuth.isAuthenticated(request, secure)) return { peer: this.browserPeer }
+    const session = this.browserAuth.authenticatedSession(request, secure)
+    if (session !== undefined) return { peer: this.browserPeerFor(request, session.sessionId) }
     const id = this.browserAuth.authenticateApi(request, secure)
     const record = id === undefined ? undefined : this.peers.get(id)
     return record === undefined ? { rejection: 401 } : { peer: record.peer }
+  }
+
+  /**
+   * Identify a Peer admitted through a loopback authority.
+   * @param peer - Peer supplied by the trusted carrier, never a wire field.
+   * @returns false for remote authorities and independently created Peers.
+   */
+  isLocalPeer(peer: PeerScope): boolean {
+    return this.localPeers.has(peer)
+  }
+
+  /** @inheritdoc */
+  browserSessionId(request: ConnectionTrustRequest): BrowserSessionId | undefined {
+    if (!this.isTrusted(request) || this.disposed) return undefined
+    const secure = this.owner.get('webServer')?.protocol === 'https:'
+    return this.browserAuth.authenticatedSession(request, secure)?.sessionId as BrowserSessionId | undefined
+  }
+
+  private authority(request: ConnectionTrustRequest): URL {
+    // Admission has already validated a single Host authority.
+    const host = requestHeader(request.headers, 'host')
+    if (host === undefined) throw new Error('connection: admitted request has no Host authority')
+    return new URL(`${this.owner.get('webServer')?.protocol ?? 'http:'}//${host}`)
+  }
+
+  private browserPeerFor(request: ConnectionTrustRequest, sessionId: string): PeerScope {
+    const authority = this.authority(request)
+    const key = `${authority.host}\0${sessionId}`
+    let record = this.browserPeers.get(key)
+    if (record === undefined) {
+      const peer = new Peer(this.owner, { principal: { kind: 'owner' } })
+      if (isLoopbackHostname(authority.hostname)) this.localPeers.add(peer)
+      record = { sessionId, peer }
+      this.browserPeers.set(key, record)
+    }
+    return record.peer
   }
 
   /** Create one in-process Peer owned by the Context that read this service. */
@@ -166,10 +217,48 @@ export class HostConnectionService extends Service implements HostConnectionHand
     return isTrustedApiRequest(request, this.trustedHosts, carrier?.host, carrier?.protocol ?? 'http:')
   }
 
-  private publishPeer(interactions: ConnectionInteractions): PeerId {
+  private publishPeer(interactions: ConnectionInteractions, request: ConnectionTrustRequest): PeerId {
     const peer = new Peer(this.owner, { principal: { kind: 'owner' }, interactions })
+    if (isLoopbackHostname(this.authority(request).hostname)) this.localPeers.add(peer)
     this.peers.set(peer.id, { peer, ownsSocket: false })
     return peer.id
+  }
+
+  /**
+   * Subscribe to browser-session revocations across all three routes:
+   * `sessions.revoke`, `certificates.revoke`, and `logout` each notify with
+   * the session ids they actually revoked. A listener that throws never
+   * fails the revocation that notified it.
+   * @param listener - callback receiving the revoked session ids.
+   * @returns disposer removing this listener.
+   */
+  onSessionsRevoked(listener: SessionsRevokedListener): () => Promise<void> {
+    return this.ctx.effect(() => {
+      this.revokeListeners.add(listener)
+      return () => { this.revokeListeners.delete(listener) }
+    }, 'client-connection: session revocation listener')
+  }
+
+  /** Notify every listener with the revoked ids; listener failures stay contained. */
+  private async emitSessionsRevoked(sessionIds: readonly string[]): Promise<void> {
+    if (sessionIds.length === 0) return
+    const revoked = new Set(sessionIds)
+    const peers: Peer[] = []
+    for (const [key, record] of this.browserPeers) {
+      if (!revoked.has(record.sessionId)) continue
+      this.browserPeers.delete(key)
+      peers.push(record.peer)
+    }
+    await Promise.all(peers.map(peer => peer.dispose()))
+    for (const listener of [...this.revokeListeners]) {
+      try {
+        listener(sessionIds)
+      } catch (error) {
+        // A listener failure must not abort the remaining listeners or the
+        // revocation itself, so the error stays contained here.
+        void error
+      }
+    }
   }
 
   /**
@@ -184,7 +273,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
       return
     }
     this.browserAuth.authorizeConnect(request, response,
-      this.owner.get('webServer')?.protocol === 'https:', interactions => this.publishPeer(interactions))
+      this.owner.get('webServer')?.protocol === 'https:', interactions => this.publishPeer(interactions, request))
   }
 
   /**
@@ -197,6 +286,66 @@ export class HostConnectionService extends Service implements HostConnectionHand
   /** Add this process's launch token to the clean application URL. */
   authenticatedUrl(baseUrl: string): string {
     return this.browserAuth.authenticatedUrl(baseUrl)
+  }
+
+  /**
+   * List registered browser sessions.
+   * @returns the registrations; no cookie value is part of a registration.
+   */
+  listSessions(): Promise<readonly RegisteredSession[]> {
+    return this.browserAuth.listSessions()
+  }
+
+  /**
+   * Revoke one registered browser session; its cookie stops authenticating.
+   * @param sessionId - registration to revoke.
+   * @returns false when it was unknown or already revoked, otherwise true.
+   */
+  async revokeSession(sessionId: string): Promise<boolean> {
+    const revoked = await this.browserAuth.revokeSession(sessionId)
+    if (revoked) await this.emitSessionsRevoked([sessionId])
+    return revoked
+  }
+
+  /**
+   * Revoke every session bound to one client-certificate serial.
+   * @param serial - lowercase hexadecimal certificate serial.
+   * @returns the number of previously valid sessions this call revoked.
+   * @throws when the serial is not a well-formed certificate serial.
+   */
+  async revokeCertificate(serial: string): Promise<number> {
+    const revoked = await this.browserAuth.revokeCertificate(serial)
+    await this.emitSessionsRevoked(revoked)
+    return revoked.length
+  }
+
+  /**
+   * Mint one single-use pairing login URL.
+   * @param baseUrl - canonical browser origin for the one-shot URL.
+   * @param ttlMs - pairing-token time to live between 1 ms and ten minutes.
+   * @param deviceLabel - label recorded for the session issued at consumption.
+   * @returns the one-shot URL and the token's absolute expiry.
+   */
+  mintPairingUrl(
+    baseUrl: string,
+    ttlMs: number,
+    deviceLabel: string,
+  ): { readonly authenticatedUrl: string; readonly expiresAt: number } {
+    return this.browserAuth.pairingUrl(baseUrl, ttlMs, deviceLabel)
+  }
+
+  /**
+   * Revoke the session presented by this request's cookie.
+   * @param request - request headers carrying Host and Cookie.
+   * @returns the cookie-clearing `Set-Cookie` value, or undefined when no
+   * cookie signed for this authority is present.
+   */
+  async logoutSession(request: ConnectionTrustRequest): Promise<string | undefined> {
+    const outcome = await this.browserAuth.logout(request, this.owner.get('webServer')?.protocol === 'https:')
+    if (outcome.revoked && outcome.sessionId !== undefined) {
+      await this.emitSessionsRevoked([outcome.sessionId])
+    }
+    return outcome.clearCookie
   }
 
   /**

@@ -271,6 +271,7 @@ class FakeDirectoryPicker {
 }
 
 interface BenchOptions {
+  readonly remoteClient?: boolean
   readonly conversation?: boolean
   readonly configureWorkspaces?: (workspaces: FakeWorkspaces) => void
   readonly workspaces?: WorkspaceSnapshot
@@ -309,6 +310,7 @@ function bench(options: BenchOptions = {}) {
     sessions,
     view.actions,
     notify,
+    () => options.remoteClient === true,
   )
   return { ctx, directoryPicker, sessions, uiWorkspace, workspaces, layout, selectPanel, view, notify, requestDraftInitialization }
 }
@@ -320,6 +322,22 @@ function lastOpening(open: MockInstance<UiWorkspaceService['openWorkspace']>): P
 }
 
 describe('UiWorkspaceService', () => {
+  it('opens the latest running ordinary Session on a remote client and ignores archived and child Sessions', () => {
+    persistSelection({ sessionId: sid('saved') })
+    const b = bench({
+      remoteClient: true,
+      workspaces: workspaceState([], [sid('archived')]),
+      sessions: sessionState([
+        summary('saved'), summary('latest', { updatedAt: 20 }),
+        summary('running', { running: true, updatedAt: 10 }),
+        summary('archived', { running: true, updatedAt: 30 }),
+        summary('child', { running: true, updatedAt: 40, origin: 'subagent' }),
+      ]),
+    })
+    expect(b.sessions.retain).toHaveBeenCalledExactlyOnceWith(sid('running'), { source: 'mainView' })
+    expect(b.sessions.create).not.toHaveBeenCalled()
+  })
+
   it('prepares and selects the default Workspace after both startup baselines', async () => {
     const b = bench({ configureWorkspaces: (workspaces) => {
       workspaces.initializeDefault.mockImplementation(async () => {

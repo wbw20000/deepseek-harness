@@ -38,15 +38,34 @@ kind: "package-reference"
 <a id="browser-authentication-and-request-trust"></a>
 ## 浏览器认证与请求信任
 
-通过 Web 载体访问时，每个 Host RPC 方法和 WebSocket 流都要求经过认证的浏览器或 API Peer，不存在按方法区分的 loopback 层。每个进程生成一个随机启动令牌。`dsh-web-app` 打印并打开带 `?token=...` 的应用 URL，保留调用方的 authority 与挂载；`frontend-static` 把根路径和 index 请求交给 `ctx.connection.authorizeIndex`，后者只在 `GET /` 接受该令牌，写入绑定 authority 的签名 cookie，再重定向到干净的 `./`，移除令牌并保留请求目录。缺失、过期、畸形或 authority 不匹配的 cookie 会在 RPC 分发前得到 401。静态资源保持公开。HTTP 载体只在根路径交换与 `/connect` 接受 query token，不接受 Authorization header token。
+通过 Web 载体访问时，每个 Host RPC 方法和 WebSocket 流都要求经过认证的浏览器或 API Peer，不存在按方法区分的 loopback 层。每个进程生成一个随机启动令牌。`dsh-web-app` 打印并打开带 `?token=...` 的应用 URL，保留调用方的 authority 与挂载；`frontend-static` 把根路径和 index 请求交给 `ctx.connection.authorizeIndex`，后者只在 `GET /` 接受该令牌，登记浏览器会话并写入包含该会话标识、绑定 authority 的签名 cookie，再重定向到干净的 `./`，移除令牌并保留请求目录。缺失、过期、畸形或 authority 不匹配的 cookie 会在 RPC 分发前得到 401。静态资源保持公开。HTTP 载体只在根路径交换与 `/connect` 接受 query token，不接受 Authorization header token。
 
-cookie 签名密钥是 `ctx.credentials` 中由 `client-connection/browser-session` 拥有的 grant 记录。本地提供方把它持久化到 `$DSH_HOME/.credentials.yaml`；`BrowserAuth` 在 Connection 激活期间加载或创建该记录，并把密钥留在内存中，因此请求认证同步执行。删除或替换该记录会在下一次 Connection 激活时生效。cookie 携带绝对签发与过期区间，`cookieMaxAgeDays` 默认设为 30 天，并在确定性名称与签名 payload 中同时绑定规范化 hostname 和 port。它是 host-only、`Path=/`、`HttpOnly`、`SameSite=Strict`；收到该 index 请求的监听器提供 TLS 时才带上 `Secure`，且只由该监听器自身的协议决定，`publicUrl` 声明与转发头都不参与判断。
+cookie 签名密钥是 `ctx.credentials` 中由 `client-connection/browser-session` 拥有的 grant 记录。本地提供方把它持久化到 `$DSH_HOME/.credentials.yaml`；`BrowserAuth` 在 Connection 激活期间加载或创建该记录，并把密钥留在内存中，因此请求认证同步执行。删除或替换该记录会在下一次 Connection 激活时生效。cookie 携带绝对签发与过期区间，`cookieMaxAgeDays` 默认设为 30 天，并在确定性名称与签名 payload 中同时绑定规范化 hostname 和 port。它是 host-only、`Path=/`、`HttpOnly`、`SameSite=Strict`；接收请求的监听器提供 TLS，或 `cookieSecure: true` 显式声明 HTTPS 终止代理时带上 `Secure`；转发 header 不决定 cookie 安全设置。
+
+`connection.browserSessionId(request)` 在完成 Host/Origin、过期、撤销和证书绑定检查后，返回已验证的持久浏览器登录标识 `BrowserSessionId`；API 凭据没有浏览器身份。功能可由该标识派生临时存储分区。标识不授予权限，也不暴露 Cookie 或签名密钥。
 
 HTTPS cookie 名称与签名 audience 包含 `https:` scheme，因此即使 hostname 和 port 相同，HTTP cookie 也无法通过 TLS 监听器的认证。默认端口按监听器的 scheme 归一化。既有 HTTP cookie audience 保持不变。
 
+浏览器登记保存在 `client-connection/browser-sessions` 凭据记录中；认证要求登记未过期且未撤销。`cookieSameSite` 可取 `strict`（默认）或 `lax`，两种模式均保留 Host/Origin 检查。签发至少一天的 cookie 在 index 请求中续期，前提是 `sec-fetch-site` 缺失、为 `none` 或为 `same-origin`；续期保留会话 id，并把有效期延长 `cookieMaxAgeDays`。非回环入口的未认证 index 请求显示配对说明。
+
+Connection 提供以下已认证会话路由：
+
+| 路由 | 操作 |
+| --- | --- |
+| `GET /api/connection.sessions` | 列出设备标签、会话 id、证书序列号及过期/撤销时间。 |
+| `POST /api/connection.sessions.revoke` | 撤销 `{ sessionId }` 并释放其 Peer，关闭现有 socket。 |
+| `POST /api/connection.certificates.revoke` | 撤销绑定 `{ serial }` 的所有会话。 |
+| `POST /api/connection.logout` | 撤销当前浏览器会话并使 cookie 过期。 |
+| `GET /api/connection.pairing.origins` | 列出配置的配对入口，仅限回环调用。 |
+| `POST /api/connection.pairing.mint` | 根据 `{ deviceLabel, ttlMs?, origin? }` 生成配对链接，仅限回环调用。 |
+
+`publicOrigin` 与 `alternatePublicOrigins` 声明可选的配对入口，其 authority 必须列入 `trustedHosts`。配置安全 cookie 的代理要求 HTTPS 入口。配对令牌仅可使用一次，最多十分钟过期（默认五分钟），仅存于内存，同时最多保留五个待使用令牌。`ctx.connection.onSessionsRevoked(listener)` 在 Peer 释放后通知已撤销的会话 id，其归属 Context 的异步 disposer 可移除监听器。
+
+代理终止设备证书认证时，设置 `mtlsClientSerialHeader` 与 `mtlsTrustedProxies`。只有配置的直连 socket 地址可以提供该 header，序列号接受十进制或十六进制。令牌交换把可信序列号绑定到登记；之后包括 index 在内的每次请求均须携带相同的可信序列号，缺失或不可信均拒绝。原生 TLS 的 audience 仍按 scheme 隔离；HTTPS 代理的 `cookieSecure` 只改变 cookie 属性，不改变 HTTP 上游的 audience，因此可保留已有代理会话。
+
 认证之前，每个请求都经过 `src/api-request-trust.ts`。其 `Host` 必须是 loopback、等于监听器的绑定 IP 字面量（端口不限），或与 `trustedHosts` 条目匹配：带端口的 `host:port` 精确匹配，不带端口的条目匹配任意端口。Host 与配置条目按监听器的 scheme 做 WHATWG 默认端口归一化，不采信转发 header 或 `Origin`。附带的 HTTP(S) `Origin` 必须指向同一 authority；此时按 Origin 的 scheme 解析 Host，以支持 HTTPS 代理转发到 HTTP 上游；`sec-fetch-site: cross-site` 一律拒绝。畸形配置 authority 会让插件加载失败。`allowsRemoteAuthorities` 报告 `trustedHosts` 是否允许非 loopback authority；接受绑定 IP 不会改变该列表。这些检查防御 DNS rebinding 与跨站浏览器请求，绝不建立身份。Host/Origin 校验失败返回 403；Host 可信但未认证的请求返回 401。`dsh web --host 0.0.0.0` 不受支持。决策记录：[浏览器请求信任](../../../.agents/notes/implemented/architecture/2026-07-28-api-browser-trust-boundary.zh.md)与[浏览器令牌认证](../../../.agents/notes/implemented/architecture/2026-08-24-browser-token-authentication.zh.md)。
 
-每个请求都代表一个 Peer：`principal` 指明调用方，`interactions` 决定能否参与转发事件，`signal` 在 scope 结束时中止。`ctx.connection.browserPeer` 由通过认证的浏览器连接共享，principal 为 owner，默认 `interactions: 'answer'`。`ctx.connection.admit(request)` 检查信任与浏览器或 API 认证，返回凭据对应的存活 Peer 或拒绝状态；`/api` 路由和 Gateway WebSocket 升级都使用该结果，处理器接收本次调用的 Peer。`ctx.connection.createPeer({ principal, interactions? })` 创建独立进程内 Peer，由读取该服务的 Context 或其自身的 `dispose()` 释放；省略 interactions 时默认 `answer`。导出的 `Peer` 类接受相同参数。`fetch(request, peer)` 和 HTTP bridge 必须显式接收 Peer；对非 owner Peer，exact route 返回 403。其他 principal 的方法级访问归 [`dsh-api-remote-access`](../../api/remote-access/README.zh.md)。
+每个请求都代表一个 Peer：`principal` 指明调用方，`interactions` 决定能否参与转发事件，`signal` 在 scope 结束时中止。`ctx.connection.browserPeer` 供可信的进程内页面载体使用。每个登记的浏览器会话与 authority 组合保留独立的 owner Peer，其 HTTP 与 WebSocket 调用共享该 Peer。各 Peer 默认 `interactions: 'answer'`。`ctx.connection.isLocalPeer(peer)` 标识通过回环 authority 接入的浏览器和 API Peer；远程 authority 及独立创建的 Peer 返回 false；进程内页面 Peer 视为本机。业务服务可依据 `this.ctx.invocation.peer` 实施仅限宿主的限制，principal 权限仍由 Remote Access 管理。`ctx.connection.admit(request)` 检查信任与浏览器或 API 认证，返回凭据对应的存活 Peer 或拒绝状态；`/api` 路由和 Gateway WebSocket 升级都使用该结果，处理器接收本次调用的 Peer。`ctx.connection.createPeer({ principal, interactions? })` 创建独立进程内 Peer，由读取该服务的 Context 或其自身的 `dispose()` 释放；省略 interactions 时默认 `answer`。导出的 `Peer` 类接受相同参数。`fetch(request, peer)` 和 HTTP bridge 必须显式接收 Peer；对非 owner Peer，exact route 返回 403。其他 principal 的方法级访问归 [`dsh-api-remote-access`](../../api/remote-access/README.zh.md)。
 
 仅供 API 使用的 `GET /connect?token=...&interactions=answer|none` 立即创建 principal 为 owner 的 Peer，返回 302、Mux 目标地址与签名 API Cookie。API 连接默认 `none`，非法或重复声明返回 400。HTTP 可先于 WebSocket 建立。一条 API socket 负责清理：重复关联返回 409，关闭时移除其 Peer，之后使用该 Cookie 的 HTTP 被拒绝。已受理 unary 调用保留请求级取消，但 Peer 释放后 `invocation.peer.ctx` 不再接受新的 effect 注册。API 调用方将 Cookie 与浏览器存储分开；两者使用相同的 authority 专属 Cookie 名称。
 
@@ -80,7 +99,7 @@ HTTPS cookie 名称与签名 audience 包含 `https:` scheme，因此即使 host
 - **缓冲型 `/api` 路由会把每个请求体保留在内存里**：`maxRequestBodyBytes`（默认 300 MiB，按默认 200 MiB 图片总量上限经 base64 膨胀加信封余量得出）限制普通图片与 RPC 信封。显式启用的流式路由接收带背压的分块并绕过总量上限；路由实现负责持久化、取消与存储配额。
 - **明文 HTTP 监听器会在传输中暴露 bearer cookie**：此类部署无法给浏览器 cookie 加 `Secure`；若把同一 authority 暴露到网络上，会话 cookie 可能泄露；在 Web 载体（[`dsh-host-webserver`](../../host/webserver/README.zh.md)）上配置 TLS 即可让 cookie 带上 `Secure` 并只经 TLS 发送。
 - **未使用的 API Peer 可以保留到 Host 退出**：调用方从未建立 WebSocket 时，其轻量记录不受建联期限或空闲回收约束。Cookie 过期仍拒绝新请求。其生命周期 socket 关闭或 Host 重启后，API 调用方必须通过 `/connect` 重新接入。
-- **没有 logout 操作**：清除浏览器 cookie 会结束单个浏览器会话；删除 owner 凭据记录并重启 `dsh` 会撤销全部会话。
+- **登记缓存归一个 Host 所有**：多进程不得共享可写的凭据文件，登记快照不合并并发写入。撤销会释放所选登记的 Peer，其他设备保留连接。
 
 
 <a id="dev-note"></a>
